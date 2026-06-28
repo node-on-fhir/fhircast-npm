@@ -1,0 +1,36 @@
+{
+  "name": "@radical-imaging/fhircast-client",
+  "version": "0.1.0",
+  "description": "Framework-agnostic FHIRcast v3.0.0 + FHIR REST client. Headless-safe ES6, pluggable transport/auth/storage.",
+  "type": "module",
+  "license": "MIT",
+  "main": "./src/index.js",
+  "module": "./src/index.js",
+  "exports": {
+    ".": "./src/index.js",
+    "./smart": "./src/auth/smart/index.js",
+    "./minimongo": "./src/store/minimongoAdapter.js"
+  },
+  "files": [
+    "src"
+  ],
+  "scripts": {
+    "test": "node --test"
+  },
+  "keywords": [
+    "fhir",
+    "fhircast",
+    "smart-on-fhir",
+    "healthcare",
+    "imaging",
+    "websocket"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "peerDependenciesMeta": {
+    "minimongo": {
+      "optional": true
+    }
+  }
+}

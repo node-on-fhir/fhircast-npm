@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>fhircast-client — browser example</title>
+    <style>
+      body { font: 14px/1.5 system-ui, sans-serif; margin: 2rem; max-width: 720px; }
+      label { display: block; margin: 0.5rem 0 0.25rem; font-weight: 600; }
+      input { width: 100%; padding: 0.4rem; box-sizing: border-box; }
+      button { margin: 0.5rem 0.5rem 0.5rem 0; padding: 0.5rem 1rem; }
+      #status { font-weight: 700; }
+      pre { background: #111; color: #eee; padding: 0.75rem; border-radius: 6px; overflow: auto; max-height: 320px; }
+      .dot { display: inline-block; width: 0.7em; height: 0.7em; border-radius: 50%; background: #888; }
+      .Open { background: #2ecc71; } .Opening { background: #f1c40f; } .Closed { background: #e74c3c; }
+    </style>
+  </head>
+  <body>
+    <h1>fhircast-client — browser example</h1>
+    <p>
+      Reads <code>iss</code>, <code>patient</code>, <code>hubUrl</code>,
+      <code>wsUrl</code>, <code>topic</code> from the page URL. Try e.g.
+      <code>?iss=http://localhost:3200&amp;patient=DrXRay</code>.
+    </p>
+
+    <label for="token">Bearer token (optional)</label>
+    <input id="token" placeholder="paste an access token, or leave blank" />
+
+    <div>
+      <button id="load">Load ImagingStudies</button>
+      <button id="subscribe">Subscribe to FHIRcast</button>
+      <button id="unsubscribe" disabled>Unsubscribe</button>
+    </div>
+
+    <p>WS status: <span class="dot Closed" id="dot"></span> <span id="status">Closed</span></p>
+    <pre id="log"></pre>
+
+    <script type="module">
+      // In a real app: import from '@radical-imaging/fhircast-client'.
+      // Served from the package root, this relative path resolves to the source.
+      import { createContext, fromParams } from '../src/index.js';
+
+      const $ = (id) => document.getElementById(id);
+      const log = (msg) => ($('log').textContent = `${msg}\n` + $('log').textContent);
+
+      function buildContext() {
+        // window IS available here — feed its params to the same headless API.
+        const params = Object.fromEntries(new URLSearchParams(location.search));
+        const token = $('token').value.trim() || undefined;
+        return createContext({ ...fromParams(params), token });
+      }
+
+      $('load').addEventListener('click', async () => {
+        try {
+          const params = Object.fromEntries(new URLSearchParams(location.search));
+          const fhir = buildContext().createFhirClient();
+          const bundle = await fhir.searchImagingStudies(params.patient || params.patientId);
+          const n = (bundle.entry || []).length;
+          log(`Loaded ${n} ImagingStudy resource(s).`);
+        } catch (err) {
+          log('Load failed: ' + err.message);
+        }
+      });
+
+      let cast = null;
+      $('subscribe').addEventListener('click', async () => {
+        try {
+          cast = buildContext().createFhircastClient();
+          cast.on('status', (s) => {
+            $('status').textContent = s;
+            $('dot').className = 'dot ' + s;
+          });
+          cast.on('event', (e) => log('event: ' + (e.event['hub.event'] || '(unknown)')));
+          cast.on('error', (err) => log('error: ' + (err?.message || err)));
+          await cast.subscribe({ events: ['patient-open', 'imagingstudy-open'] });
+          $('subscribe').disabled = true;
+          $('unsubscribe').disabled = false;
+          log('Subscribed.');
+        } catch (err) {
+          log('Subscribe failed: ' + err.message);
+        }
+      });
+
+      $('unsubscribe').addEventListener('click', async () => {
+        await cast?.unsubscribe();
+        cast = null;
+        $('subscribe').disabled = false;
+        $('unsubscribe').disabled = true;
+        log('Unsubscribed.');
+      });
+    </script>
+  </body>
+</html>

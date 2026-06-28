@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>fhircast-client — SMART on FHIR launch</title>
+    <style>
+      body { font: 14px/1.5 system-ui, sans-serif; margin: 2rem; max-width: 720px; }
+      pre { background: #111; color: #eee; padding: 0.75rem; border-radius: 6px; overflow: auto; }
+      code { background: #eee; padding: 0 0.25rem; }
+    </style>
+  </head>
+  <body>
+    <h1>SMART on FHIR — EHR launch example</h1>
+    <p>
+      Demonstrates the optional <code>./smart</code> subpath. Launch from an EHR
+      with <code>?iss=…&amp;launch=…</code>; the page discovers the auth server,
+      does PKCE, redirects to authorize, then exchanges the returned
+      <code>code</code> for a token and wires it into the core via a
+      <code>TokenProvider</code>.
+    </p>
+    <pre id="log"></pre>
+
+    <script type="module">
+      // Real apps: import from '@radical-imaging/fhircast-client' and
+      // '@radical-imaging/fhircast-client/smart'.
+      import { createContext, fromParams, fromGetter } from '../src/index.js';
+      import {
+        fetchSmartConfiguration,
+        generatePKCE,
+        buildAuthorizationUrl,
+        exchangeCodeForToken,
+        SmartAuthSession,
+      } from '../src/auth/smart/index.js';
+
+      const log = (m) => ($('log').textContent += m + '\n');
+      const $ = (id) => document.getElementById(id);
+
+      const CLIENT_ID = 'my-smart-client'; // register this with your auth server
+      const SCOPE = 'launch openid fhirUser patient/*.read';
+      const REDIRECT_URI = location.origin + location.pathname;
+
+      const session = new SmartAuthSession(); // uses window.sessionStorage
+      const url = new URL(location.href);
+      const code = url.searchParams.get('code');
+      const state = url.searchParams.get('state');
+      const iss = url.searchParams.get('iss');
+      const launch = url.searchParams.get('launch');
+
+      async function startLaunch() {
+        log('Discovering SMART configuration for ' + iss);
+        const cfg = await fetchSmartConfiguration(iss);
+        const { codeVerifier, codeChallenge } = await generatePKCE();
+        const st = crypto.randomUUID();
+        session.saveAuthState({ codeVerifier, state: st, tokenEndpoint: cfg.token_endpoint, iss });
+        const authUrl = buildAuthorizationUrl({
+          authorizationEndpoint: cfg.authorization_endpoint,
+          clientId: CLIENT_ID,
+          redirectUri: REDIRECT_URI,
+          scope: SCOPE,
+          state: st,
+          codeChallenge,
+          iss,
+          launch,
+        });
+        log('Redirecting to authorize…');
+        location.assign(authUrl); // browser redirect — core never does this
+      }
+
+      async function completeCallback() {
+        const saved = session.loadAuthState();
+        if (!saved || saved.state !== state) {
+          log('State mismatch — aborting.');
+          return;
+        }
+        log('Exchanging code for token…');
+        const tokenResponse = await exchangeCodeForToken({
+          tokenEndpoint: saved.tokenEndpoint,
+          code,
+          clientId: CLIENT_ID,
+          redirectUri: REDIRECT_URI,
+          codeVerifier: saved.codeVerifier,
+        });
+        session.saveToken(tokenResponse);
+        session.clearAuthState();
+        history.replaceState({}, '', REDIRECT_URI); // strip code/state from the URL
+
+        // Hand the token to the headless core via a provider.
+        const tokenProvider = fromGetter(() => session.getAccessToken());
+        const ctx = createContext({ ...fromParams({ iss: saved.iss }), tokenProvider });
+        const fhir = ctx.createFhirClient();
+        const patientId = tokenResponse.patient;
+        log('Authenticated. patient=' + patientId);
+        if (patientId) {
+          const bundle = await fhir.searchImagingStudies(patientId);
+          log(`Fetched ${(bundle.entry || []).length} ImagingStudy resource(s) with the SMART token.`);
+        }
+      }
+
+      try {
+        if (code && state) {
+          await completeCallback();
+        } else if (iss) {
+          await startLaunch();
+        } else {
+          log('Open this page from an EHR launch (needs ?iss=…&launch=…).');
+        }
+      } catch (err) {
+        log('Error: ' + err.message);
+      }
+    </script>
+  </body>
+</html>
